@@ -1,0 +1,40 @@
+# Example production TLS reverse proxy using Caddy (automatic Let's Encrypt HTTPS).
+# Place behind a real DNS A/AAAA record pointing to your VPS and run Caddy on the host:
+#   caddy run --config deploy/Caddyfile.example
+#
+# NOTE: Replace careeros.example.com with a real domain you own. Public TLS and Let's Encrypt
+# issuance have NOT been provisioned or verified from this local development workspace.
+#
+# Single-host upstream note:
+#   docker-compose.prod.yml binds frontend to 127.0.0.1:8080:80 so plain HTTP is never exposed
+#   publicly. When Caddy runs directly on the host OS, `reverse_proxy 127.0.0.1:8080` reaches it.
+#   If running Caddy inside Docker instead, attach it to the same Docker network and proxy to
+#   `frontend:80`.
+
+careeros.example.com {
+    encode gzip zstd
+
+    # Caddy replaces headers of the same name by default, keeping security headers single-valued
+    # even on proxy-generated responses.
+    header {
+        # HSTS without preload (safe default).
+        # To add `; preload` later, first satisfy ALL hstspreload.org prerequisites:
+        #   1. Valid HTTPS certificate on the apex domain and every subdomain.
+        #   2. Unconditional 301/308 redirect from HTTP to HTTPS on the same host.
+        #   3. max-age >= 31536000 (1 year) with includeSubDomains (and no HTTP-only subdomains).
+        #   4. Confirm no subdomain requires plain HTTP before submitting (removal takes months).
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "geolocation=(), microphone=(), camera=()"
+        -Server
+    }
+
+    reverse_proxy 127.0.0.1:8080 {
+        # Caddy v2 automatically forwards Host, X-Forwarded-For, X-Forwarded-Proto, and
+        # X-Forwarded-Host. Add X-Real-IP for Nginx/FastAPI access logs.
+        header_up X-Real-IP {remote_host}
+    }
+}
+

@@ -1,0 +1,18 @@
+[project]
+name = "careeros-backend"
+version = "0.1.0"
+description = "CAREEROS — Unified Career Intelligence & Opportunity Monitoring Platform API"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+filterwarnings = [
+    "ignore::DeprecationWarning:pydantic.*",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
