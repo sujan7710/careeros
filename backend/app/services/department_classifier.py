@@ -18,6 +18,9 @@ PRIMARY_DEPARTMENTS: tuple[str, ...] = (
     "Automotive Engineering",
     "Manufacturing / Production",
     "Civil Engineering",
+    "Chemical Engineering",
+    "Biotechnology / Biomedical",
+    "Aerospace Engineering",
     "Finance / Accounting",
     "HR",
     "Management / Operations",
@@ -25,10 +28,21 @@ PRIMARY_DEPARTMENTS: tuple[str, ...] = (
     "Design / Product",
     "Legal / Compliance",
     "Healthcare / Life Sciences",
+    "Research / Education",
     "Other",
 )
 
 ExperienceLevel = Literal["FRESHER", "JUNIOR", "MID", "SENIOR", "LEAD", "UNKNOWN"]
+ExperienceCategory = Literal[
+    "INTERNSHIP",
+    "FRESHER_0Y",
+    "ENTRY_0_1Y",
+    "EARLY_0_2Y",
+    "JUNIOR_1_3Y",
+    "EXPERIENCED_3PLUS",
+    "UNKNOWN",
+]
+InternshipPayStatus = Literal["PAID", "UNPAID", "UNKNOWN"]
 LocationCategory = Literal[
     "INDIA", "INTERNATIONAL_REMOTE", "OTHER_INTERNATIONAL", "UNKNOWN_LOCATION"
 ]
@@ -146,8 +160,24 @@ _SPECIALIZATION_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (re.compile(r"\b(legal\s+counsel|corporate\s+counsel|attorney|lawyer|paralegal|compliance\s+(?:officer|manager|analyst)|regulatory\s+affairs|privacy\s+counsel|ethics\s+&\s+compliance)\b", re.I),
      "Legal / Compliance", "Legal / Compliance"),
 
+    # --- Aerospace Engineering ---
+    (re.compile(r"\b(aerospace|aeronautical|avionics|flight\s+dynamics|propulsion\s+engineer|satellite\s+systems?)\b", re.I),
+     "Aerospace Engineering", "Aerospace / Avionics Engineer"),
+
+    # --- Chemical Engineering ---
+    (re.compile(r"\b(chemical\s+engineer|petrochemical|refinery\s+engineer|process\s+safety\s+engineer|polymer\s+engineer)\b", re.I),
+     "Chemical Engineering", "Chemical / Process Engineer"),
+
+    # --- Biotechnology / Biomedical ---
+    (re.compile(r"\b(biotech(?:nology)?|biomedical|bioinformatics|genetic\s+engineer|molecular\s+biology|bioprocess)\b", re.I),
+     "Biotechnology / Biomedical", "Biotechnology / Biomedical Engineer"),
+
+    # --- Research / Education ---
+    (re.compile(r"\b(research\s+(?:associate|fellow|assistant|intern)|post[\s-]?doc|faculty|lecturer|assistant\s+professor|academic\s+research)\b", re.I),
+     "Research / Education", "Research / Academia"),
+
     # --- Healthcare / Life Sciences ---
-    (re.compile(r"\b(biotech|clinical\s+research|microbiolog|chemist|laboratory\s+(?:analyst|technician|manager)|pharma|molecular\s+biology|food\s+safety|bioinformatics|medical\s+officer|nurse|physician|healthcare)\b", re.I),
+    (re.compile(r"\b(clinical\s+research|microbiolog|chemist|laboratory\s+(?:analyst|technician|manager)|pharma|food\s+safety|medical\s+officer|nurse|physician|healthcare)\b", re.I),
      "Healthcare / Life Sciences", "Life Sciences / Laboratory"),
 
     # --- Sales / Marketing ---
@@ -381,3 +411,235 @@ def classify_upsc_notice_kind(
     if source_hint == "COMPETITIVE_EXAM" or re.search(r"\b(civil\s+services|cds|nda|ldce|engineering\s+services|combined\s+defence|combined\s+medical|forest\s+service|capf|geologist|economic\s+service|statistical\s+service|examination)\b", t):
         return "COMPETITIVE_EXAM"
     return "RESULT_OR_INFO"
+
+
+@dataclass(slots=True)
+class ExperienceClassification:
+    """Evidence-backed fresher-first experience classification."""
+
+    experience_category: ExperienceCategory
+    experience_level: ExperienceLevel
+    min_years_required: float | None
+    max_years_required: float | None
+    is_fresher_friendly: bool
+    is_internship: bool
+    internship_pay_status: InternshipPayStatus
+    is_graduate_programme: bool
+    graduation_years: list[int] = field(default_factory=list)
+    experience_reason: str = ""
+
+
+_INTERN_TITLE_RE = re.compile(
+    r"\b(intern|internship|summer\s+analyst|co-?op|industrial\s+trainee|student\s+worker|research\s+intern)\b",
+    re.I,
+)
+_GRAD_PROG_TITLE_RE = re.compile(
+    r"\b(graduate\s+engineer\s+trainee|\bget\b|management\s+trainee|engineer\s+trainee|apprentice(?:ship)?|"
+    r"new\s+grad(?:uate)?|university\s+grad(?:uate)?|campus\s+hir(?:e|ing)|graduate\s+(?:programme|program|development)|"
+    r"early\s+career\s+(?:programme|program)|freshers?\b)\b",
+    re.I,
+)
+_SENIOR_TITLE_RE = re.compile(
+    r"\b(principal|staff|director|vp|vice\s+president|head\s+of|senior|sr\.?|lead|architect|manager|iii|l5|l6|l7)\b",
+    re.I,
+)
+_FRESHER_DESC_RE = re.compile(
+    r"\b(freshers?\s+(?:can|may|are\s+welcome|eligible)|no\s+prior\s+experience(?:\s+required)?|"
+    r"0\s*(?:-\s*|to\s*)?[012]\s*(?:years?|yrs?)|entry[\s-]?level|new\s+grad(?:uate)?s?|"
+    r"recent\s+grad(?:uate)?s?|final[\s-]?year\s+students?)\b",
+    re.I,
+)
+_YEARS_RANGE_RE = re.compile(
+    r"\b(\d{1,2})\s*(?:-|to|–|—)\s*(\d{1,2})\s*\+?\s*(?:years?|yrs?)\s+(?:of\s+)?(?:relevant\s+|professional\s+|work\s+|industry\s+)?experience\b",
+    re.I,
+)
+_YEARS_MIN_RE = re.compile(
+    r"(?:minimum(?:\s+of)?|at\s+least|min\.?|requires?|\bwith)?\s*(\d{1,2})\s*\+\s*(?:years?|yrs?)\s+(?:of\s+)?(?:relevant\s+|professional\s+|work\s+|industry\s+)?experience\b"
+    r"|(?:minimum(?:\s+of)?|at\s+least|min\.?)\s*(\d{1,2})\s*(?:years?|yrs?)\s+(?:of\s+)?(?:relevant\s+|professional\s+|work\s+|industry\s+)?experience\b",
+    re.I,
+)
+_GRAD_YEAR_RE = re.compile(
+    r"\b(?:batch(?:es)?\s+of|class\s+of|graduat(?:ing|ion|es?)\s+(?:in|year|years)?|pass[\s-]?out\s+(?:of|year|years)?)\s*[:\-]?\s*(202[5-8](?:\s*(?:,|/|&|and|or|to|-)\s*202[5-8])*)\b"
+    r"|\b(202[5-8](?:\s*(?:,|/|&|and|or|to|-)\s*202[5-8])*)\s+(?:batch(?:es)?|pass[\s-]?out|graduat(?:e|es|ing))\b",
+    re.I,
+)
+_SINGLE_YEAR_RE = re.compile(r"\b(202[5-8])\b")
+_UNPAID_RE = re.compile(r"\b(unpaid\s+internship|unpaid\s+role|without\s+stipend|no\s+stipend|volunteer\s+internship)\b", re.I)
+_PAID_INTERN_RE = re.compile(r"\b(paid\s+internship|monthly\s+stipend|stipend\s+(?:of|will\s+be|:)|₹\s*\d|inr\s*\d|\$\s*\d{2,})\b", re.I)
+
+
+def extract_graduation_years(text: str) -> list[int]:
+    if not text:
+        return []
+    cleaned = re.sub(r"<[^>]+>", " ", text)[:15000]
+    years: set[int] = set()
+    for m in _GRAD_YEAR_RE.finditer(cleaned):
+        span = m.group(1) or m.group(2) or ""
+        for ym in _SINGLE_YEAR_RE.finditer(span):
+            years.add(int(ym.group(1)))
+    return sorted(years)
+
+
+def classify_experience_detailed(
+    *,
+    title: str,
+    description_text: str | None = None,
+    experience_raw: str | None = None,
+    has_disclosed_pay: bool = False,
+) -> ExperienceClassification:
+    """Classify fresher/internship/experience level using BOTH title and full description.
+
+    Strict rule: NEVER mark a role fresher-friendly based solely on title when its
+    description explicitly requires 3+ years of experience.
+    """
+    t = (title or "").strip()
+    desc_clean = re.sub(r"<[^>]+>", " ", description_text or "")[:18000]
+    combined = f"{t}\n{experience_raw or ''}\n{desc_clean}"
+
+    is_internship = bool(_INTERN_TITLE_RE.search(t))
+    is_grad_prog = bool(_GRAD_PROG_TITLE_RE.search(t))
+    grad_years = extract_graduation_years(combined)
+
+    min_yrs: float | None = None
+    max_yrs: float | None = None
+    reason_parts: list[str] = []
+
+    range_matches = list(_YEARS_RANGE_RE.finditer(desc_clean))
+    if range_matches:
+        lo_vals = [int(m.group(1)) for m in range_matches]
+        hi_vals = [int(m.group(2)) for m in range_matches]
+        # Prefer smallest realistic range stated (avoids picking senior team bio mentions unless high only)
+        best_idx = min(range(len(lo_vals)), key=lambda i: lo_vals[i])
+        min_yrs = float(lo_vals[best_idx])
+        max_yrs = float(hi_vals[best_idx])
+        reason_parts.append(f"Description states {lo_vals[best_idx]}-{hi_vals[best_idx]} yrs experience.")
+    else:
+        min_matches = list(_YEARS_MIN_RE.finditer(desc_clean))
+        if min_matches:
+            vals = [int(m.group(1) or m.group(2)) for m in min_matches if (m.group(1) or m.group(2))]
+            if vals:
+                min_yrs = float(min(vals))
+                reason_parts.append(f"Description states {int(min_yrs)}+ yrs experience.")
+
+    exp_raw_low = (experience_raw or "").strip().lower()
+    fresher_in_raw = any(k in exp_raw_low for k in ("entry", "intern", "graduate", "fresher", "student"))
+    senior_in_raw = any(k in exp_raw_low for k in ("mid-senior", "director", "executive", "senior"))
+    fresher_in_desc = bool(_FRESHER_DESC_RE.search(desc_clean))
+
+    # Internship pay status (never invented)
+    intern_pay: InternshipPayStatus = "UNKNOWN"
+    if is_internship:
+        if _UNPAID_RE.search(desc_clean):
+            intern_pay = "UNPAID"
+        elif has_disclosed_pay or _PAID_INTERN_RE.search(desc_clean):
+            intern_pay = "PAID"
+
+    # Guard: Explicit 3+ years overrides misleading titles like "Associate" or "Graduate"
+    if min_yrs is not None and min_yrs >= 3 and not is_internship:
+        return ExperienceClassification(
+            experience_category="EXPERIENCED_3PLUS",
+            experience_level="SENIOR" if min_yrs >= 5 else "MID",
+            min_years_required=min_yrs,
+            max_years_required=max_yrs,
+            is_fresher_friendly=False,
+            is_internship=False,
+            internship_pay_status="UNKNOWN",
+            is_graduate_programme=False,
+            graduation_years=grad_years,
+            experience_reason=" ".join(reason_parts) or f"Requires {int(min_yrs)}+ years experience.",
+        )
+
+    if is_internship:
+        return ExperienceClassification(
+            experience_category="INTERNSHIP",
+            experience_level="FRESHER",
+            min_years_required=min_yrs if min_yrs is not None else 0.0,
+            max_years_required=max_yrs,
+            is_fresher_friendly=True,
+            is_internship=True,
+            internship_pay_status=intern_pay,
+            is_graduate_programme=is_grad_prog,
+            graduation_years=grad_years,
+            experience_reason="Internship role identified from title." + (f" {' '.join(reason_parts)}" if reason_parts else ""),
+        )
+
+    if _SENIOR_TITLE_RE.search(t) or senior_in_raw:
+        return ExperienceClassification(
+            experience_category="EXPERIENCED_3PLUS",
+            experience_level="LEAD" if re.search(r"\b(principal|staff|director|vp|head\s+of|architect|lead|manager)\b", t, re.I) else "SENIOR",
+            min_years_required=min_yrs,
+            max_years_required=max_yrs,
+            is_fresher_friendly=False,
+            is_internship=False,
+            internship_pay_status="UNKNOWN",
+            is_graduate_programme=False,
+            graduation_years=grad_years,
+            experience_reason="Senior/lead seniority in title or ATS metadata.",
+        )
+
+    if min_yrs is not None:
+        if min_yrs == 0 and (max_yrs is None or max_yrs == 0):
+            return ExperienceClassification("FRESHER_0Y", "FRESHER", 0.0, max_yrs, True, False, "UNKNOWN", is_grad_prog, grad_years, " ".join(reason_parts))
+        if min_yrs == 0 and max_yrs is not None and max_yrs <= 1:
+            return ExperienceClassification("ENTRY_0_1Y", "FRESHER", 0.0, max_yrs, True, False, "UNKNOWN", is_grad_prog, grad_years, " ".join(reason_parts))
+        if min_yrs == 0 and max_yrs is not None and max_yrs <= 2:
+            return ExperienceClassification("EARLY_0_2Y", "JUNIOR", 0.0, max_yrs, True, False, "UNKNOWN", is_grad_prog, grad_years, " ".join(reason_parts))
+        if min_yrs <= 1 and (max_yrs is None or max_yrs <= 3):
+            return ExperienceClassification("JUNIOR_1_3Y", "JUNIOR", min_yrs, max_yrs, min_yrs == 0, False, "UNKNOWN", is_grad_prog, grad_years, " ".join(reason_parts))
+        if min_yrs <= 2:
+            return ExperienceClassification("JUNIOR_1_3Y", "JUNIOR", min_yrs, max_yrs, False, False, "UNKNOWN", False, grad_years, " ".join(reason_parts))
+
+    if is_grad_prog:
+        return ExperienceClassification(
+            "FRESHER_0Y",
+            "FRESHER",
+            0.0,
+            None,
+            True,
+            False,
+            "UNKNOWN",
+            True,
+            grad_years,
+            "Graduate/trainee programme with no contradictory 3+ yr requirement.",
+        )
+
+    if fresher_in_desc or fresher_in_raw:
+        return ExperienceClassification(
+            "ENTRY_0_1Y",
+            "FRESHER",
+            0.0,
+            1.0 if not max_yrs else max_yrs,
+            True,
+            False,
+            "UNKNOWN",
+            is_grad_prog,
+            grad_years,
+            "Fresher/entry-level explicitly stated in description or ATS experience level.",
+        )
+
+    if re.search(r"\b(junior|jr\.?|associate)\b", t, re.I) and min_yrs is None:
+        return ExperienceClassification(
+            "UNKNOWN",
+            "JUNIOR",
+            None,
+            None,
+            False,
+            False,
+            "UNKNOWN",
+            False,
+            grad_years,
+            "Title suggests Junior/Associate, but description omits explicit years — kept UNKNOWN pending review.",
+        )
+
+    return ExperienceClassification(
+        "UNKNOWN",
+        infer_experience_level(t),
+        min_yrs,
+        max_yrs,
+        False,
+        False,
+        "UNKNOWN",
+        False,
+        grad_years,
+        "No explicit experience requirement found in title or description.",
+    )

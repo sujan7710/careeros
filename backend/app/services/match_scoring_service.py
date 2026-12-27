@@ -41,6 +41,200 @@ DEFAULT_SCORING_WEIGHTS: dict[str, int] = {
     "compensation_compatibility": 10,
 }
 
+# Fresher-first ranking weights (Section 8 — exact 25/20/15/15/10/10/5 split summing to 100)
+FRESHER_FIRST_WEIGHTS: dict[str, int] = {
+    "fresher_eligibility": 25,
+    "skill_relevance": 20,
+    "education_compatibility": 15,
+    "experience_compatibility": 15,
+    "location_compatibility": 10,
+    "deadline_urgency": 10,
+    "source_reliability": 5,
+}
+
+
+def compute_fresher_first_score(
+    *,
+    profile: CandidateProfile,
+    confirmed_skills: set[str],
+    opportunity: Opportunity,
+    eligibility_status: EligibilityStatus = EligibilityStatus.UNKNOWN,
+    source_is_official_or_direct: bool = True,
+) -> dict[str, Any]:
+    """Compute configurable fresher-first score (25/20/15/15/10/10/5).
+
+    Hard eligibility ALWAYS overrides ranking: INELIGIBLE or confirmed 3+ yr roles
+    for a fresher candidate are flagged `eligibility_override=True` and capped below
+    fresher-eligible opportunities.
+    """
+    from app.database.base import utc_now
+    from app.services.department_classifier import classify_experience_detailed
+
+    meta = opportunity.metadata_json or {}
+    exp_cat = meta.get("experience_category")
+    min_yrs = meta.get("min_years_required")
+    if not exp_cat:
+        ec = classify_experience_detailed(
+            title=opportunity.title,
+            description_text=opportunity.description_text,
+            experience_raw=meta.get("experience_level_raw"),
+            has_disclosed_pay=(opportunity.pay_status == PayStatus.DISCLOSED),
+        )
+        exp_cat = ec.experience_category
+        min_yrs = ec.min_years_required
+
+    base_scorer = MatchScoringService()
+    req_skills, pref_skills = extract_opportunity_skills(opportunity)
+    normalized_confirmed = {
+        normalize_skill_token(s)[0] for s in confirmed_skills if s and s.strip()
+    }
+    skill_f = base_scorer._score_skills(normalized_confirmed, req_skills, pref_skills)
+    edu_f = base_scorer._score_education(profile, opportunity)
+    exp_f = base_scorer._score_experience(profile, opportunity)
+    loc_f = base_scorer._score_location(profile, opportunity)
+
+    # 1. Fresher eligibility (25%)
+    if eligibility_status == EligibilityStatus.INELIGIBLE or exp_cat == "EXPERIENCED_3PLUS":
+        fresher_elig_score: float | None = 0.0
+        fresher_elig_status = "SCORED"
+        fresher_elig_note = f"Ineligible/experienced role ({exp_cat}); overridden below fresher opportunities."
+    elif exp_cat in ("INTERNSHIP", "FRESHER_0Y"):
+        fresher_elig_score = 100.0
+        fresher_elig_status = "SCORED"
+        fresher_elig_note = f"Confirmed fresher/internship category ({exp_cat})."
+    elif exp_cat in ("ENTRY_0_1Y", "EARLY_0_2Y"):
+        fresher_elig_score = 88.0
+        fresher_elig_status = "SCORED"
+        fresher_elig_note = f"Entry/early-career category ({exp_cat})."
+    elif exp_cat == "JUNIOR_1_3Y":
+        fresher_elig_score = 45.0
+        fresher_elig_status = "SCORED"
+        fresher_elig_note = "Junior (1–3 yrs) role — verify minimum years before applying."
+    else:
+        fresher_elig_score = None
+        fresher_elig_status = "UNKNOWN"
+        fresher_elig_note = "Fresher eligibility not explicitly confirmed in posting."
+
+    # 2. Deadline urgency (10%)
+    if opportunity.application_deadline_at is not None:
+        days_left = (opportunity.application_deadline_at - utc_now()).total_seconds() / 86400.0
+        if days_left < 0:
+            dl_score: float | None = 0.0
+            dl_note = "Deadline has passed."
+        elif days_left <= 7:
+            dl_score = 100.0
+            dl_note = f"Closing soon ({int(days_left)}d left)."
+        elif days_left <= 30:
+            dl_score = 75.0
+            dl_note = f"Closing in {int(days_left)}d."
+        else:
+            dl_score = 50.0
+            dl_note = f"Open ({int(days_left)}d remaining)."
+        dl_status = "SCORED"
+    else:
+        dl_score = None
+        dl_status = "UNKNOWN"
+        dl_note = "No verified closing date."
+
+    # 3. Source reliability (5%)
+    is_direct = bool(meta.get("is_direct_employer", False))
+    if opportunity.pipeline == PipelineType.GOVERNMENT:
+        rel_score = 100.0 if opportunity.is_verified else 85.0
+        rel_note = "Official government portal."
+    elif is_direct or source_is_official_or_direct:
+        rel_score = 95.0
+        rel_note = "Direct employer ATS feed."
+    else:
+        rel_score = 75.0
+        rel_note = "Authorized public job portal feed."
+
+    factors = [
+        ("fresher_eligibility", 25, fresher_elig_status, fresher_elig_score, fresher_elig_note),
+        ("skill_relevance", 20, skill_f.status, skill_f.score, skill_f.explanation),
+        ("education_compatibility", 15, edu_f.status, edu_f.score, edu_f.explanation),
+        ("experience_compatibility", 15, exp_f.status, exp_f.score, exp_f.explanation),
+        ("location_compatibility", 10, loc_f.status, loc_f.score, loc_f.explanation),
+        ("deadline_urgency", 10, dl_status, dl_score, dl_note),
+        ("source_reliability", 5, "SCORED", rel_score, rel_note),
+    ]
+
+    known_w = sum(w for _, w, st, sc, _ in factors if st == "SCORED" and sc is not None)
+    weighted = sum(sc * w for _, w, st, sc, _ in factors if st == "SCORED" and sc is not None)
+    total = round(weighted / known_w, 2) if known_w > 0 else None
+
+    cand_is_fresher = (
+        profile.total_experience_months is None or profile.total_experience_months <= 24
+    )
+
+    # Graduation-year check (only when opportunity explicitly restricts batch years)
+    opp_grad_years = [int(y) for y in (meta.get("graduation_years") or []) if str(y).isdigit()]
+    cand_grad_date = profile.expected_graduation_date or profile.graduation_date
+    cand_grad_year = cand_grad_date.year if cand_grad_date is not None else None
+    grad_year_mismatch = bool(
+        opp_grad_years and cand_grad_year is not None and cand_grad_year not in opp_grad_years
+    )
+    grad_year_match = bool(
+        opp_grad_years and cand_grad_year is not None and cand_grad_year in opp_grad_years
+    )
+
+    elig_override = (
+        eligibility_status == EligibilityStatus.INELIGIBLE
+        or (cand_is_fresher and exp_cat == "EXPERIENCED_3PLUS")
+        or (cand_is_fresher and min_yrs is not None and float(min_yrs) >= 3.0)
+        or grad_year_mismatch
+    )
+
+    # Explicit 4-tier Eligibility Confidence (never high-score unknown eligibility!)
+    reasons: list[str] = []
+    if elig_override:
+        eligibility_confidence = "NOT_ELIGIBLE"
+        if grad_year_mismatch:
+            reasons.append(f"Batch mismatch: role targets {opp_grad_years}, candidate is {cand_grad_year}.")
+        else:
+            reasons.append(f"Hard eligibility override: status={eligibility_status.value}, exp={exp_cat}.")
+        if total is not None:
+            total = min(total, 20.0)
+    elif exp_cat == "UNKNOWN" and eligibility_status == EligibilityStatus.UNKNOWN:
+        eligibility_confidence = "ELIGIBILITY_UNKNOWN"
+        reasons.append("Essential experience/eligibility criteria are UNKNOWN — score capped at 60.")
+        if total is not None:
+            total = min(total, 60.0)
+    elif (
+        (exp_cat in ("INTERNSHIP", "FRESHER_0Y") or eligibility_status == EligibilityStatus.ELIGIBLE)
+        and (not opp_grad_years or grad_year_match)
+        and edu_f.status == "SCORED"
+        and (edu_f.score or 0) >= 75.0
+    ):
+        eligibility_confidence = "CONFIRMED_ELIGIBLE"
+        reasons.append(f"Confirmed fresher/internship fit ({exp_cat}) with compatible education.")
+    elif exp_cat in ("INTERNSHIP", "FRESHER_0Y", "ENTRY_0_1Y", "EARLY_0_2Y"):
+        eligibility_confidence = "LIKELY_ELIGIBLE"
+        reasons.append(f"Fresher/early-career role ({exp_cat}); confirm exact degree/batch details on official page.")
+    else:
+        eligibility_confidence = "ELIGIBILITY_UNKNOWN"
+        reasons.append(f"Experience category is {exp_cat}; verify eligibility before applying.")
+        if total is not None:
+            total = min(total, 60.0)
+
+    if grad_year_match:
+        reasons.append(f"Graduation year {cand_grad_year} matches explicitly targeted batch {opp_grad_years}.")
+
+    return {
+        "score": total,
+        "coverage_pct": known_w,
+        "weights": dict(FRESHER_FIRST_WEIGHTS),
+        "experience_category": exp_cat,
+        "eligibility_status": eligibility_status.value,
+        "eligibility_confidence": eligibility_confidence,
+        "eligibility_override": elig_override,
+        "graduation_year_match": grad_year_match if opp_grad_years and cand_grad_year else None,
+        "recommendation_summary": " ".join(reasons),
+        "factors": [
+            {"factor": n, "weight": w, "status": st, "score": sc, "explanation": ex}
+            for n, w, st, sc, ex in factors
+        ],
+    }
+
 _EXP_YEARS_RE = re.compile(r"(\d{1,2})\s*\+?\s*(?:to\s*\d{1,2}\s*)?(?:years?|yrs?)\s+(?:of\s+)?experience", re.I)
 _FRESHER_RE = re.compile(r"\b(?:fresher|freshers|entry[\s\-]level|new\s+grad(?:uate)?|0\s*(?:-\s*\d)?\s*years?)\b", re.I)
 

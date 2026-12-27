@@ -2,7 +2,7 @@
 
 CAREEROS collects, verifies, archives, deduplicates, and monitors private-sector job opportunities and Indian government recruitment & examination notifications (**All India** and **Tamil Nadu**), with strict provenance tracking and zero fabricated data.
 
-> **Milestone 8 Status:** Milestones 1–8 are implemented and verified — including deterministic eligibility, single-owner Argon2id auth + CSRF, application tracker, intelligent alerts & IST daily digest, resume intelligence & explainable skill gaps, LangGraph AI Career Assistant with atomic single-transaction approvals, multi-factor matching & career analytics, production Docker Compose (`docker-compose.prod.yml`), backup/restore scripts, live Celery worker execution (`redis==6.4.0`), Prometheus metrics, SSRF guard, and security hardening.
+> **Status:** Complete **fresher-first** career intelligence platform (M1–M9.2 + Fresher-First Expansion) — deterministic eligibility, single-owner Argon2id auth + CSRF, application tracker, intelligent alerts (incl. fresher/internship/grad-programme notifications) & IST daily digest, resume intelligence & explainable skill gaps, LangGraph AI Career Assistant (`LLM_PROVIDER=none` fallback + atomic approvals), multi-sector ATS ingestion (Greenhouse, Lever, Ashby, SmartRecruiters), free attribution-preserving remote portals (Jobicy, Himalayas, Arbeitnow, RemoteOK), official government parsers (SBI, UPSC, TNPSC), 21-department taxonomy, description-verified fresher/internship classification, honest application-link labeling, fresher-first matching weights (25/20/15/15/10/10/5), production Docker Compose, backup/restore scripts, SSRF guard, and security hardening.
 
 ## Quick Start (Windows PowerShell)
 

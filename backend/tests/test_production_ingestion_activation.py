@@ -54,20 +54,20 @@ def test_seed_sources_activation_rules_and_no_overwrite(db_session: Session) -> 
     )
     preview = preview_source_seed(db_session, settings=cfg)
     assert preview["created"] == 0
-    assert preview["would_create"] == 26  # 16 curated gov + 8 disabled job portals + 1 GH + 1 Lever
+    assert preview["would_create"] == 50  # 32 curated gov + 16 disabled job portals + 1 GH + 1 Lever
     assert preview["active_to_create"] == 6  # 4 active gov + acme + beta
-    assert preview["needs_review_to_create"] == 11
+    assert preview["needs_review_to_create"] == 27
 
     first = seed_sources(db_session, settings=cfg)
-    assert first["created"] == 26
+    assert first["created"] == 50
     assert first["active_created"] == 6
-    assert first["needs_review_created"] == 11
+    assert first["needs_review_created"] == 27
 
-    # Verify all 8 closed/partner-only job portals are safely disabled
+    # Verify all 16 closed/partner-only/manual-link job portals are safely disabled
     job_portals = list(
         db_session.scalars(select(Source).where(Source.source_type == SourceType.JOB_PORTAL)).all()
     )
-    assert len(job_portals) == 8
+    assert len(job_portals) == 16
     assert all(not p.is_active and p.review_status == SourceReviewStatus.DISABLED for p in job_portals)
 
     # Verify ONLY verified live government sources are active
@@ -97,7 +97,7 @@ def test_seed_sources_activation_rules_and_no_overwrite(db_session: Session) -> 
 
     second = seed_sources(db_session, settings=cfg)
     assert second["created"] == 0
-    assert second["existing"] == 26
+    assert second["existing"] == 50
 
     db_session.refresh(tnpsc)
     assert tnpsc.is_active is False

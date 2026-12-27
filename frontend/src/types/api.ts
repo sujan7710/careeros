@@ -269,6 +269,18 @@ export type IngestionState =
   | "ZERO_RESULTS"
   | "OPPORTUNITIES_AVAILABLE";
 
+export interface PortalDirectoryItem {
+  name: string;
+  organization: string;
+  base_url: string;
+  portal_type: string;
+  access_method: string;
+  authorization_status: string;
+  country_coverage: string;
+  portal_focus: string | null;
+  review_status: string;
+}
+
 export interface DashboardSummary {
   total_opportunities: number;
   private_opportunities: number;
@@ -286,12 +298,29 @@ export interface DashboardSummary {
   open_opportunities?: number;
   expired_opportunities?: number;
   deadline_unknown_opportunities?: number;
+  fresher_jobs?: number;
+  internships?: number;
+  graduate_programmes?: number;
+  core_engineering_opportunities?: number;
+  data_ai_opportunities?: number;
+  remote_opportunities?: number;
+  verified_application_links?: number;
+  links_needing_verification?: number;
+  batch_2026_opportunities?: number;
+  batch_2027_opportunities?: number;
+  unknown_eligibility?: number;
+  top10_source_share_pct?: number;
+  top20_employer_share_pct?: number;
   last_successful_ingestion_at?: string | null;
   ingestion_state?: IngestionState;
   category_breakdown: CategoryCount[];
   department_breakdown?: DepartmentCount[];
   source_breakdown?: SourceCount[];
   location_breakdown?: Record<string, number>;
+  experience_breakdown?: Record<string, number>;
+  specialization_breakdown?: Record<string, number>;
+  link_verification_breakdown?: Record<string, number>;
+  portal_directory?: PortalDirectoryItem[];
   latest_source_activity: SourceActivityItem[];
   generated_at_utc: string;
 }

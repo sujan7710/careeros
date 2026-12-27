@@ -10,19 +10,26 @@ from app.models.enums import (
     AlertStatus,
     OpportunityCategory,
     OpportunityStatus,
+    OpportunityType,
     PipelineType,
     SourceCheckStatus,
     SourceReviewStatus,
+    SourceType,
+    WorkMode,
 )
 from app.models.opportunity import Opportunity
 from app.models.source import Source
 from app.models.tracking import Alert, Application
-from app.repositories.opportunity_repository import OpportunityRepository
+from app.repositories.opportunity_repository import (
+    CORE_ENGINEERING_DEPARTMENTS,
+    OpportunityRepository,
+)
 from app.repositories.source_repository import SourceRepository
 from app.schemas.dashboard import (
     CategoryCount,
     DashboardSummaryResponse,
     DepartmentCount,
+    PortalDirectoryItem,
     SourceActivityItem,
     SourceCount,
 )
@@ -62,17 +69,102 @@ class DashboardService:
             "OTHER_INTERNATIONAL": 0,
             "UNKNOWN_LOCATION": 0,
         }
-        for loc_row in self.db.scalars(select(Opportunity)).all():
-            stored_cat = (loc_row.metadata_json or {}).get("location_category")
+        experience_breakdown: dict[str, int] = {}
+        specialization_breakdown: dict[str, int] = {}
+        link_verification_breakdown: dict[str, int] = {}
+        employer_counts: dict[str, int] = {}
+        fresher_jobs = 0
+        internships = 0
+        graduate_programmes = 0
+        core_eng_count = 0
+        data_ai_count = 0
+        remote_count = 0
+        verified_app_links = 0
+        links_needing_verification = 0
+        batch_2026 = 0
+        batch_2027 = 0
+        unknown_elig = 0
+
+        from app.services.application_links import is_bare_homepage, is_valid_http_url
+
+        for opp_row in self.db.scalars(select(Opportunity)).all():
+            meta = opp_row.metadata_json or {}
+            employer_counts[opp_row.organization] = employer_counts.get(opp_row.organization, 0) + 1
+            stored_cat = meta.get("location_category")
             if stored_cat in location_breakdown:
                 location_breakdown[stored_cat] += 1
-            elif loc_row.pipeline == PipelineType.GOVERNMENT:
+            elif opp_row.pipeline == PipelineType.GOVERNMENT:
                 location_breakdown["INDIA"] += 1
             else:
                 computed = classify_location_category(
-                    loc_row.location_text, loc_row.work_mode.value, loc_row.country
+                    opp_row.location_text, opp_row.work_mode.value, opp_row.country
                 )
                 location_breakdown[computed] += 1
+
+            exp_cat = str(meta.get("experience_category") or "UNKNOWN")
+            experience_breakdown[exp_cat] = experience_breakdown.get(exp_cat, 0) + 1
+            if exp_cat == "UNKNOWN":
+                unknown_elig += 1
+            if bool(meta.get("is_fresher_friendly")) and opp_row.opportunity_type != OpportunityType.INTERNSHIP:
+                fresher_jobs += 1
+            if opp_row.opportunity_type == OpportunityType.INTERNSHIP or bool(meta.get("is_internship")):
+                internships += 1
+            if bool(meta.get("is_graduate_programme")):
+                graduate_programmes += 1
+            gyears = meta.get("graduation_years") or []
+            if 2026 in gyears:
+                batch_2026 += 1
+            if 2027 in gyears:
+                batch_2027 += 1
+            if opp_row.department in CORE_ENGINEERING_DEPARTMENTS:
+                core_eng_count += 1
+            if opp_row.department == "Data Science / Data Analytics / AI / ML":
+                data_ai_count += 1
+            if opp_row.work_mode == WorkMode.REMOTE:
+                remote_count += 1
+            spec = str(meta.get("specialization") or "").strip()
+            if spec and spec != "General / Unclassified":
+                specialization_breakdown[spec] = specialization_breakdown.get(spec, 0) + 1
+            lstatus = str(meta.get("application_link_status") or "SYNTACTICALLY_VALID")
+            if lstatus == "AVAILABLE":
+                lstatus = "SYNTACTICALLY_VALID"
+            elif lstatus == "CLOSED":
+                lstatus = "APPLICATION_CLOSED"
+            link_verification_breakdown[lstatus] = link_verification_breakdown.get(lstatus, 0) + 1
+            if lstatus in ("DESTINATION_VERIFIED", "APPLICATION_OPEN"):
+                verified_app_links += 1
+            elif lstatus in ("SYNTACTICALLY_VALID", "HTTP_REACHABLE", "VERIFICATION_UNAVAILABLE"):
+                links_needing_verification += 1
+
+        top10_src_sum = sum(s.count for s in source_breakdown[:10])
+        top20_emp_sum = sum(sorted(employer_counts.values(), reverse=True)[:20])
+        top10_src_pct = round(100.0 * top10_src_sum / total_opps, 2) if total_opps > 0 else 0.0
+        top20_emp_pct = round(100.0 * top20_emp_sum / total_opps, 2) if total_opps > 0 else 0.0
+
+        portal_rows = list(
+            self.db.scalars(
+                select(Source)
+                .where(Source.source_type == SourceType.JOB_PORTAL)
+                .order_by(Source.is_active.desc(), Source.name.asc())
+            ).all()
+        )
+        portal_directory = [
+            PortalDirectoryItem(
+                name=s.name,
+                organization=s.organization or s.name,
+                base_url=s.base_url,
+                portal_type=s.source_type.value,
+                access_method=str((s.config_json or {}).get("access_method") or s.connector_key),
+                authorization_status=str((s.config_json or {}).get("authorization_status") or "UNKNOWN"),
+                country_coverage=str((s.config_json or {}).get("country_coverage") or "India"),
+                portal_focus=(s.config_json or {}).get("portal_focus"),
+                review_status=s.review_status.value,
+            )
+            for s in portal_rows
+        ]
+        top_specs = dict(
+            sorted(specialization_breakdown.items(), key=lambda kv: kv[1], reverse=True)[:15]
+        )
 
         competitive_exams = self.opp_repo.count_competitive_exams()
         upcoming_7d = self.opp_repo.count_upcoming_deadlines(now, now + timedelta(days=7))
@@ -189,12 +281,29 @@ class DashboardService:
             open_opportunities=open_opportunities,
             expired_opportunities=expired_opportunities,
             deadline_unknown_opportunities=deadline_unknown_opportunities,
+            fresher_jobs=fresher_jobs,
+            internships=internships,
+            graduate_programmes=graduate_programmes,
+            core_engineering_opportunities=core_eng_count,
+            data_ai_opportunities=data_ai_count,
+            remote_opportunities=remote_count,
+            verified_application_links=verified_app_links,
+            links_needing_verification=links_needing_verification,
+            batch_2026_opportunities=batch_2026,
+            batch_2027_opportunities=batch_2027,
+            unknown_eligibility=unknown_elig,
+            top10_source_share_pct=top10_src_pct,
+            top20_employer_share_pct=top20_emp_pct,
             last_successful_ingestion_at=last_successful_ingestion_at,
             ingestion_state=ingestion_state,
             category_breakdown=category_breakdown,
             department_breakdown=department_breakdown,
             source_breakdown=source_breakdown,
             location_breakdown=location_breakdown,
+            experience_breakdown=experience_breakdown,
+            specialization_breakdown=top_specs,
+            link_verification_breakdown=link_verification_breakdown,
+            portal_directory=portal_directory,
             latest_source_activity=activity,
             generated_at_utc=now,
         )

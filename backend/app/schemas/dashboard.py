@@ -38,6 +38,18 @@ class SourceActivityItem(BaseModel):
     error_message: str | None
 
 
+class PortalDirectoryItem(BaseModel):
+    name: str
+    organization: str
+    base_url: str
+    portal_type: str
+    access_method: str
+    authorization_status: str
+    country_coverage: str
+    portal_focus: str | None = None
+    review_status: str
+
+
 class DashboardSummaryResponse(BaseModel):
     total_opportunities: int
     private_opportunities: int
@@ -55,12 +67,29 @@ class DashboardSummaryResponse(BaseModel):
     open_opportunities: int = 0
     expired_opportunities: int = 0
     deadline_unknown_opportunities: int = 0
+    fresher_jobs: int = 0
+    internships: int = 0
+    graduate_programmes: int = 0
+    core_engineering_opportunities: int = 0
+    data_ai_opportunities: int = 0
+    remote_opportunities: int = 0
+    verified_application_links: int = 0
+    links_needing_verification: int = 0
+    batch_2026_opportunities: int = 0
+    batch_2027_opportunities: int = 0
+    unknown_eligibility: int = 0
+    top10_source_share_pct: float = 0.0
+    top20_employer_share_pct: float = 0.0
     last_successful_ingestion_at: datetime | None = None
     ingestion_state: str = "NO_SOURCES_CONFIGURED"
     category_breakdown: list[CategoryCount]
     department_breakdown: list[DepartmentCount] = []
     source_breakdown: list[SourceCount] = []
     location_breakdown: dict[str, int] = {}
+    experience_breakdown: dict[str, int] = {}
+    specialization_breakdown: dict[str, int] = {}
+    link_verification_breakdown: dict[str, int] = {}
+    portal_directory: list[PortalDirectoryItem] = []
     latest_source_activity: list[SourceActivityItem]
     generated_at_utc: datetime
 

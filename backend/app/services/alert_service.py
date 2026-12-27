@@ -338,6 +338,77 @@ class AlertService:
             )
             _track(AlertType.SOURCE_MONITORING_FAILURE, added)
 
+        # 5. Fresher, internship, graduate programme & new government opportunity alerts (deduplicated)
+        from app.models.enums import OpportunityStatus as _OppStatus, OpportunityType as _OppType, PipelineType as _PipeType
+        from app.repositories.profile_repository import ProfileRepository
+
+        profile = ProfileRepository(self.db).get_or_create_default()
+        cand_skills = {s.name.strip().lower() for s in (profile.skills or []) if s.name and s.name.strip()}
+        recent_active = list(
+            self.db.scalars(
+                select(Opportunity)
+                .where(Opportunity.status == _OppStatus.ACTIVE)
+                .order_by(Opportunity.first_seen_at.desc())
+                .limit(100)
+            ).all()
+        )
+        new_opp_alerts = 0
+        for opp in recent_active:
+            if new_opp_alerts >= 25:
+                break
+            meta = opp.metadata_json or {}
+            is_fresher = bool(meta.get("is_fresher_friendly"))
+            is_intern = opp.opportunity_type == _OppType.INTERNSHIP or bool(meta.get("is_internship"))
+            is_grad = bool(meta.get("is_graduate_programme"))
+            is_gov = opp.pipeline == _PipeType.GOVERNMENT
+            opp_skills = {str(s).strip().lower() for s in (meta.get("required_skills") or []) if s}
+            skill_overlap = sorted(cand_skills & opp_skills) if cand_skills and opp_skills else []
+
+            if not (is_fresher or is_intern or is_grad or is_gov or skill_overlap):
+                continue
+
+            if is_intern:
+                tag = "Internship"
+                kind = "intern"
+            elif is_grad:
+                tag = "Graduate Programme"
+                kind = "grad"
+            elif is_gov:
+                tag = "Government Notification"
+                kind = "gov"
+            elif is_fresher:
+                tag = "Fresher Opportunity"
+                kind = "fresher"
+            else:
+                tag = "Skill Match"
+                kind = "skill"
+
+            key = f"new_opp:{user.id}:{opp.id}"
+            detail_parts = [f"{opp.organization} — {opp.department or opp.category.value}"]
+            if opp.location_text:
+                detail_parts.append(opp.location_text)
+            if skill_overlap:
+                detail_parts.append(f"Skills matched: {', '.join(skill_overlap[:5])}")
+            _, added = self.create_alert_if_new(
+                user_id=user.id,
+                dedup_key=key,
+                alert_type=AlertType.NEW_MATCHING_OPPORTUNITY,
+                severity=AlertSeverity.INFO,
+                title=f"[{tag}] {opp.title}",
+                message=" · ".join(detail_parts),
+                opportunity_id=opp.id,
+                metadata_json={
+                    "opportunity_kind": kind,
+                    "is_fresher_friendly": is_fresher,
+                    "is_internship": is_intern,
+                    "is_graduate_programme": is_grad,
+                    "matched_skills": skill_overlap[:10],
+                },
+            )
+            _track(AlertType.NEW_MATCHING_OPPORTUNITY, added)
+            if added:
+                new_opp_alerts += 1
+
         self.db.commit()
         return AlertGenerateResponse(
             reference_date=ref,

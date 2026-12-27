@@ -4,10 +4,13 @@ from typing import Any
 
 from app.collectors.base import BaseCollector
 from app.collectors.government.portal_monitor import OfficialGovernmentPortalCollector
+from app.collectors.private_jobs.arbeitnow import ArbeitnowCollector
 from app.collectors.private_jobs.ashby import AshbyCollector
 from app.collectors.private_jobs.greenhouse import GreenhouseCollector
+from app.collectors.private_jobs.himalayas import HimalayasCollector
 from app.collectors.private_jobs.jobicy import JobicyCollector
 from app.collectors.private_jobs.lever import LeverCollector
+from app.collectors.private_jobs.remoteok import RemoteOKCollector
 from app.collectors.private_jobs.remotive import RemotiveCollector
 from app.collectors.private_jobs.smartrecruiters import SmartRecruitersCollector
 from app.models.enums import ConnectorType
@@ -53,6 +56,12 @@ def build_collector_for_source(
         return RemotiveCollector(**common)
     if ctype == ConnectorType.JOBICY or key == "jobicy_public_api":
         return JobicyCollector(**common)
+    if ctype == ConnectorType.HIMALAYAS or key == "himalayas_public_api":
+        return HimalayasCollector(**common)
+    if ctype == ConnectorType.ARBEITNOW or key == "arbeitnow_public_api":
+        return ArbeitnowCollector(**common)
+    if ctype == ConnectorType.REMOTEOK or key == "remoteok_public_api":
+        return RemoteOKCollector(**common)
     if ctype in (
         ConnectorType.OFFICIAL_PORTAL,
         ConnectorType.OFFICIAL_PDF,

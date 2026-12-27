@@ -183,14 +183,14 @@ def test_alerts_generation_dedup_corrigendum_and_eligibility_change(
     )
     db_session.commit()
 
-    # First generation creates 6 alerts (4 reminders + 1 unverified review corrigendum + 1 eligibility change)
+    # First generation creates 7 alerts (4 reminders + 1 unverified review corrigendum + 1 eligibility change + 1 new govt opportunity notification)
     g1 = client.post("/api/v1/alerts/generate", json={"reference_date": ref_day.isoformat()}).json()
-    assert g1["created_count"] == 6
+    assert g1["created_count"] == 7
 
     # Second generation is 100% idempotent (0 new duplicates!)
     g2 = client.post("/api/v1/alerts/generate", json={"reference_date": ref_day.isoformat()}).json()
     assert g2["created_count"] == 0
-    assert g2["skipped_duplicates"] == 6
+    assert g2["skipped_duplicates"] == 7
 
     alerts = client.get("/api/v1/alerts").json()["items"]
     corr = [a for a in alerts if a["alert_type"] == "CORRIGENDUM"][0]

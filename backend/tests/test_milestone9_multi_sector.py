@@ -49,7 +49,11 @@ async def _noop_sleep(_s: float) -> None:
 
 
 def test_department_taxonomy_distinguishes_tech_specializations_and_other_sectors() -> None:
-    assert len(PRIMARY_DEPARTMENTS) == 17
+    assert len(PRIMARY_DEPARTMENTS) == 21
+    assert "Chemical Engineering" in PRIMARY_DEPARTMENTS
+    assert "Biotechnology / Biomedical" in PRIMARY_DEPARTMENTS
+    assert "Aerospace Engineering" in PRIMARY_DEPARTMENTS
+    assert "Research / Education" in PRIMARY_DEPARTMENTS
 
     da = classify_opportunity(
         title="Data Analyst",
@@ -330,7 +334,7 @@ def test_department_filter_and_dashboard_breakdowns_and_opt_in_seed(
         db_session.scalars(select(Source).where(Source.pipeline == PipelineType.PRIVATE)).all()
     )
     assert all(not s.is_active for s in priv_default)
-    assert len(priv_default) == 8  # 8 disabled MANUAL_LINK_ONLY / NEEDS_PARTNER_ACCESS portals
+    assert len(priv_default) == 12  # 12 disabled MANUAL_LINK_ONLY / NEEDS_PARTNER_ACCESS private portals
 
     # Opt-in flag seeds the verified public company boards + 2 free public job portals
     from app.services.source_seed import VERIFIED_FREE_JOB_PORTAL_SOURCES

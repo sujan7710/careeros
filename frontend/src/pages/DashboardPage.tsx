@@ -217,6 +217,58 @@ export function DashboardPage() {
         />
       </section>
 
+      {/* Fresher-First Discovery KPI Strip */}
+      <section className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
+        <StatCard
+          label="Fresher Jobs"
+          value={summary?.fresher_jobs ?? 0}
+          helper="Description-verified 0–2y"
+          icon={Briefcase}
+          loading={loading}
+          accent="emerald"
+        />
+        <StatCard
+          label="Internships"
+          value={summary?.internships ?? 0}
+          helper="Paid/unpaid kept distinct"
+          icon={Layers}
+          loading={loading}
+          accent="blue"
+        />
+        <StatCard
+          label="Graduate Trainee"
+          value={summary?.graduate_programmes ?? 0}
+          helper="GET / MT / campus roles"
+          icon={Landmark}
+          loading={loading}
+          accent="blue"
+        />
+        <StatCard
+          label="Core Engineering"
+          value={summary?.core_engineering_opportunities ?? 0}
+          helper="Elec/ECE/VLSI/Mech/Auto"
+          icon={Layers}
+          loading={loading}
+          accent="slate"
+        />
+        <StatCard
+          label="Data & AI"
+          value={summary?.data_ai_opportunities ?? 0}
+          helper="Analytics / ML / AI / Data"
+          icon={Activity}
+          loading={loading}
+          accent="emerald"
+        />
+        <StatCard
+          label="Verified Apply Links"
+          value={summary?.verified_application_links ?? 0}
+          helper={`${summary?.links_needing_verification ?? 0} pending check · 2026:${summary?.batch_2026_opportunities ?? 0} 2027:${summary?.batch_2027_opportunities ?? 0}`}
+          icon={CalendarClock}
+          loading={loading}
+          accent="amber"
+        />
+      </section>
+
       {/* Main Lower Grid */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* Source Monitoring Activity */}
@@ -409,6 +461,100 @@ export function DashboardPage() {
                   </span>
                 </div>
               </div>
+            )}
+          </div>
+        </Card>
+      </div>
+
+      {/* Experience Breakdown & Portal Directory (Automated vs Manual-Only) */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <Card>
+          <CardHeader
+            title="By Experience Category"
+            description="Verified from description text (never title-only)"
+          />
+          <div className="p-5">
+            {!summary?.experience_breakdown ||
+            Object.keys(summary.experience_breakdown).length === 0 ? (
+              <p className="text-xs text-slate-400">No experience classifications yet.</p>
+            ) : (
+              <div className="space-y-2 text-xs">
+                {Object.entries(summary.experience_breakdown)
+                  .sort((a, b) => b[1] - a[1])
+                  .map(([key, count]) => (
+                    <div key={key} className="flex items-center justify-between">
+                      <span className="text-slate-700">{key.replace(/_/g, " ")}</span>
+                      <span className="font-semibold tabular-nums text-slate-900">
+                        {count}
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+        </Card>
+
+        <Card className="lg:col-span-2">
+          <CardHeader
+            title="Job & Internship Portals Directory"
+            description="Automated free APIs vs manual-link-only portals (zero unauthorized scraping)"
+          />
+          <div className="overflow-x-auto">
+            {!summary?.portal_directory || summary.portal_directory.length === 0 ? (
+              <p className="p-5 text-xs text-slate-400">
+                Seed the source registry to view automated and manual-link-only portals.
+              </p>
+            ) : (
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-border bg-surface-subtle text-[11px] font-medium uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Portal</th>
+                    <th className="px-3 py-2.5">Access</th>
+                    <th className="px-3 py-2.5">Coverage</th>
+                    <th className="px-4 py-2.5 text-right">Official Link</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {summary.portal_directory.map((portal) => (
+                    <tr key={portal.name} className="hover:bg-surface-subtle/60">
+                      <td className="px-4 py-2.5">
+                        <div className="font-medium text-slate-900">{portal.name}</div>
+                        {portal.portal_focus && (
+                          <div className="text-[10px] text-slate-500">{portal.portal_focus}</div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <Badge
+                          tone={
+                            portal.review_status === "ACTIVE"
+                              ? "green"
+                              : portal.authorization_status === "ROBOTS_DISALLOWED"
+                                ? "red"
+                                : "slate"
+                          }
+                        >
+                          {portal.review_status === "ACTIVE"
+                            ? "AUTOMATED"
+                            : portal.authorization_status === "ROBOTS_DISALLOWED"
+                              ? "MANUAL (ROBOTS)"
+                              : "MANUAL LINK"}
+                        </Badge>
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-600">{portal.country_coverage}</td>
+                      <td className="px-4 py-2.5 text-right">
+                        <a
+                          href={portal.base_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-medium text-brand hover:text-brand-hover"
+                        >
+                          Open Portal
+                        </a>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
           </div>
         </Card>

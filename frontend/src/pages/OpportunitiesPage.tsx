@@ -33,6 +33,9 @@ const PRIMARY_DEPARTMENTS = [
   "Automotive Engineering",
   "Manufacturing / Production",
   "Civil Engineering",
+  "Chemical Engineering",
+  "Biotechnology / Biomedical",
+  "Aerospace Engineering",
   "Finance / Accounting",
   "HR",
   "Management / Operations",
@@ -40,10 +43,24 @@ const PRIMARY_DEPARTMENTS = [
   "Design / Product",
   "Legal / Compliance",
   "Healthcare / Life Sciences",
+  "Research / Education",
   "Other",
 ] as const;
 
-type SectorTab = "ALL" | "PRIVATE" | "UPSC" | "BANKING" | "TNPSC" | "OTHER_GOVT";
+type SectorTab =
+  | "ALL"
+  | "FRESHER"
+  | "CLOSING_SOON"
+  | "INTERNSHIPS"
+  | "GRAD_PROG"
+  | "CORE_ENG"
+  | "DATA_AI"
+  | "REMOTE"
+  | "PRIVATE"
+  | "UPSC"
+  | "BANKING"
+  | "TNPSC"
+  | "OTHER_GOVT";
 
 export function OpportunitiesPage() {
   const [items, setItems] = useState<OpportunitySummary[]>([]);
@@ -59,6 +76,17 @@ export function OpportunitiesPage() {
   const [statusFilter, setStatusFilter] = useState<OpportunityStatus | "">("");
   const [payStatus, setPayStatus] = useState<PayStatus | "">("");
   const [geoScope, setGeoScope] = useState<GeographicScope | "">("");
+  const [expCategory, setExpCategory] = useState<string>("");
+  const [gradYear, setGradYear] = useState<string>("");
+  const [workMode, setWorkMode] = useState<"" | "REMOTE" | "HYBRID" | "ONSITE">("");
+  const [specialization, setSpecialization] = useState<string>("");
+  const [sortMode, setSortMode] = useState<"fresher_priority" | "deadline" | "recent">("fresher_priority");
+  const [fresherOnly, setFresherOnly] = useState(false);
+  const [internshipOnly, setInternshipOnly] = useState(false);
+  const [gradProgOnly, setGradProgOnly] = useState(false);
+  const [coreEngOnly, setCoreEngOnly] = useState(false);
+  const [dataAiOnly, setDataAiOnly] = useState(false);
+  const [closingDays, setClosingDays] = useState<number | undefined>(undefined);
 
   // Skill gap panel state (kept strictly separate from EligibilityEvaluationService)
   const [gapTarget, setGapTarget] = useState<OpportunitySummary | null>(null);
@@ -116,9 +144,35 @@ export function OpportunitiesPage() {
 
   const applySectorTab = (tab: SectorTab) => {
     setSectorTab(tab);
-    if (tab === "ALL") {
-      setPipeline("");
-      setCategory("");
+    setPipeline("");
+    setCategory("");
+    setFresherOnly(false);
+    setInternshipOnly(false);
+    setGradProgOnly(false);
+    setCoreEngOnly(false);
+    setDataAiOnly(false);
+    setClosingDays(undefined);
+    setWorkMode("");
+
+    if (tab === "FRESHER") {
+      setFresherOnly(true);
+      setSortMode("fresher_priority");
+    } else if (tab === "CLOSING_SOON") {
+      setFresherOnly(true);
+      setClosingDays(14);
+      setSortMode("deadline");
+    } else if (tab === "INTERNSHIPS") {
+      setInternshipOnly(true);
+      setSortMode("fresher_priority");
+    } else if (tab === "GRAD_PROG") {
+      setGradProgOnly(true);
+      setSortMode("fresher_priority");
+    } else if (tab === "CORE_ENG") {
+      setCoreEngOnly(true);
+    } else if (tab === "DATA_AI") {
+      setDataAiOnly(true);
+    } else if (tab === "REMOTE") {
+      setWorkMode("REMOTE");
     } else if (tab === "PRIVATE") {
       setPipeline("PRIVATE");
       setCategory("PRIVATE");
@@ -131,9 +185,8 @@ export function OpportunitiesPage() {
     } else if (tab === "TNPSC") {
       setPipeline("GOVERNMENT");
       setCategory("TNPSC");
-    } else {
+    } else if (tab === "OTHER_GOVT") {
       setPipeline("GOVERNMENT");
-      setCategory("");
     }
   };
 
@@ -149,6 +202,17 @@ export function OpportunitiesPage() {
         status: statusFilter || undefined,
         pay_status: payStatus || undefined,
         geographic_scope: geoScope || undefined,
+        work_mode: workMode || undefined,
+        experience_category: expCategory || undefined,
+        graduation_year: gradYear ? Number(gradYear) : undefined,
+        specialization: specialization || undefined,
+        fresher_only: fresherOnly || undefined,
+        internship_only: internshipOnly || undefined,
+        graduate_programme_only: gradProgOnly || undefined,
+        core_engineering_only: coreEngOnly || undefined,
+        data_ai_only: dataAiOnly || undefined,
+        closing_within_days: closingDays,
+        sort: sortMode,
         limit: 25,
       });
       setItems(res.items);
@@ -158,7 +222,26 @@ export function OpportunitiesPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, pipeline, category, departmentFilter, statusFilter, payStatus, geoScope]);
+  }, [
+    search,
+    pipeline,
+    category,
+    departmentFilter,
+    statusFilter,
+    payStatus,
+    geoScope,
+    workMode,
+    expCategory,
+    gradYear,
+    specialization,
+    fresherOnly,
+    internshipOnly,
+    gradProgOnly,
+    coreEngOnly,
+    dataAiOnly,
+    closingDays,
+    sortMode,
+  ]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -169,11 +252,18 @@ export function OpportunitiesPage() {
 
   return (
     <div className="space-y-5">
-      {/* Sector Views */}
+      {/* Fresher-First & Sector Quick Views */}
       <div className="flex flex-wrap gap-2">
         {(
           [
-            ["ALL", "All Sectors"],
+            ["ALL", "All Opportunities"],
+            ["FRESHER", "Latest Fresher Jobs"],
+            ["CLOSING_SOON", "Closing Soon"],
+            ["INTERNSHIPS", "Internships"],
+            ["GRAD_PROG", "Graduate Trainee"],
+            ["CORE_ENG", "Core Engineering"],
+            ["DATA_AI", "Data & AI"],
+            ["REMOTE", "Remote"],
             ["PRIVATE", "Private Sector"],
             ["UPSC", "UPSC"],
             ["BANKING", "Banking"],
@@ -281,6 +371,66 @@ export function OpportunitiesPage() {
             <option value="PAY_NOT_DISCLOSED">Pay Not Disclosed</option>
             <option value="UNKNOWN">Unknown</option>
           </select>
+
+          <select
+            value={expCategory}
+            onChange={(e) => setExpCategory(e.target.value)}
+            className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-slate-700 focus:border-brand focus:outline-none md:col-span-3"
+            aria-label="Filter by experience category"
+          >
+            <option value="">All Experience Levels</option>
+            <option value="INTERNSHIP">Internship</option>
+            <option value="FRESHER_0Y">Fresher / 0 yrs</option>
+            <option value="ENTRY_0_1Y">Entry Level / 0–1 yrs</option>
+            <option value="EARLY_0_2Y">Early Career / 0–2 yrs</option>
+            <option value="JUNIOR_1_3Y">Junior / 1–3 yrs</option>
+            <option value="EXPERIENCED_3PLUS">Experienced / 3+ yrs</option>
+            <option value="UNKNOWN">Unknown</option>
+          </select>
+
+          <select
+            value={gradYear}
+            onChange={(e) => setGradYear(e.target.value)}
+            className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-slate-700 focus:border-brand focus:outline-none md:col-span-2"
+            aria-label="Filter by graduation year"
+          >
+            <option value="">Any Batch</option>
+            <option value="2026">2026 Batch</option>
+            <option value="2027">2027 Batch</option>
+            <option value="2025">2025 Batch</option>
+            <option value="2028">2028 Batch</option>
+          </select>
+
+          <select
+            value={workMode}
+            onChange={(e) => setWorkMode(e.target.value as "" | "REMOTE" | "HYBRID" | "ONSITE")}
+            className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-slate-700 focus:border-brand focus:outline-none md:col-span-2"
+            aria-label="Filter by remote status"
+          >
+            <option value="">Any Work Mode</option>
+            <option value="REMOTE">Remote</option>
+            <option value="HYBRID">Hybrid</option>
+            <option value="ONSITE">On-site</option>
+          </select>
+
+          <input
+            type="text"
+            value={specialization}
+            onChange={(e) => setSpecialization(e.target.value)}
+            placeholder="Specialization or skill (e.g. Python, VLSI)"
+            className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-brand focus:outline-none md:col-span-3"
+          />
+
+          <select
+            value={sortMode}
+            onChange={(e) => setSortMode(e.target.value as "fresher_priority" | "deadline" | "recent")}
+            className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-slate-700 focus:border-brand focus:outline-none md:col-span-2"
+            aria-label="Sort opportunities"
+          >
+            <option value="fresher_priority">Sort: Fresher Priority</option>
+            <option value="deadline">Sort: Closing Soon</option>
+            <option value="recent">Sort: Most Recent</option>
+          </select>
         </div>
       </Card>
 
@@ -345,6 +495,29 @@ export function OpportunitiesPage() {
                           ? opp.metadata_json.attribution
                           : opp.source_name || "Official Source"}
                         {opp.metadata_json?.is_direct_employer === true ? " (Direct Employer)" : ""}
+                      </div>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {opp.metadata_json?.is_fresher_friendly === true && (
+                          <Badge tone="green">Fresher Friendly</Badge>
+                        )}
+                        {opp.metadata_json?.is_internship === true && (
+                          <Badge tone="blue">
+                            Internship
+                            {typeof opp.metadata_json?.internship_pay_status === "string" &&
+                            opp.metadata_json.internship_pay_status !== "UNKNOWN"
+                              ? ` · ${opp.metadata_json.internship_pay_status}`
+                              : " · Pay Unknown"}
+                          </Badge>
+                        )}
+                        {opp.metadata_json?.is_graduate_programme === true && (
+                          <Badge tone="blue">Graduate Programme</Badge>
+                        )}
+                        {Array.isArray(opp.metadata_json?.graduation_years) &&
+                          (opp.metadata_json.graduation_years as number[]).length > 0 && (
+                            <Badge tone="slate">
+                              Batch {(opp.metadata_json.graduation_years as number[]).join("/")}
+                            </Badge>
+                          )}
                       </div>
                       {Array.isArray(opp.metadata_json?.required_skills) &&
                         opp.metadata_json.required_skills.length > 0 && (
@@ -433,15 +606,67 @@ export function OpportunitiesPage() {
                           <FileSearch className="h-3.5 w-3.5" />
                           Skill Gap
                         </button>
-                        <a
-                          href={opp.source_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 font-medium text-brand hover:text-brand-hover"
-                        >
-                          Official
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
+                        {(() => {
+                          const appUrl =
+                            typeof opp.metadata_json?.application_url === "string"
+                              ? opp.metadata_json.application_url
+                              : opp.source_url;
+                          const linkStatus =
+                            typeof opp.metadata_json?.application_link_status === "string"
+                              ? opp.metadata_json.application_link_status
+                              : "AVAILABLE";
+                          const btnLabel =
+                            typeof opp.metadata_json?.application_button_label === "string"
+                              ? opp.metadata_json.application_button_label
+                              : opp.status === "EXPIRED" || opp.status === "CANCELLED"
+                                ? "Application Closed"
+                                : opp.pipeline === "GOVERNMENT"
+                                  ? "Apply Through Official Notification"
+                                  : "Apply on Company Website";
+                          if (
+                            linkStatus === "CLOSED" ||
+                            linkStatus === "APPLICATION_CLOSED" ||
+                            linkStatus === "UNAVAILABLE" ||
+                            linkStatus === "HOMEPAGE_REJECTED" ||
+                            !appUrl
+                          ) {
+                            return (
+                              <span className="inline-flex items-center gap-1 rounded border border-border bg-surface-muted px-2 py-1 text-[11px] font-medium text-slate-500">
+                                {linkStatus === "APPLICATION_CLOSED" ? "Application Closed" : btnLabel}
+                              </span>
+                            );
+                          }
+                          const verifiedTone =
+                            linkStatus === "APPLICATION_OPEN" || linkStatus === "DESTINATION_VERIFIED"
+                              ? "green"
+                              : linkStatus === "HTTP_REACHABLE"
+                                ? "blue"
+                                : "amber";
+                          const verifiedTag =
+                            linkStatus === "APPLICATION_OPEN"
+                              ? "Open (Verified)"
+                              : linkStatus === "DESTINATION_VERIFIED"
+                                ? "Dest. Verified"
+                                : linkStatus === "HTTP_REACHABLE"
+                                  ? "HTTP Reachable"
+                                  : linkStatus === "VERIFICATION_UNAVAILABLE"
+                                    ? "Unverified"
+                                    : "Syntax Only";
+                          return (
+                            <div className="flex flex-col items-end gap-1">
+                              <a
+                                href={appUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded bg-brand px-2.5 py-1 text-[11px] font-medium text-white hover:bg-brand-hover"
+                              >
+                                {btnLabel}
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                              <Badge tone={verifiedTone}>{verifiedTag}</Badge>
+                            </div>
+                          );
+                        })()}
                       </div>
                     </td>
                   </tr>

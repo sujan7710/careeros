@@ -39,8 +39,10 @@ from app.collectors.government.parsers.tnpsc import (
 )
 from app.collectors.http_client import SafeHttpClient
 from app.collectors.registry import build_collector_for_source
+from app.services.application_links import build_application_link_metadata
 from app.services.department_classifier import (
     classify_banking_role,
+    classify_experience_detailed,
     classify_opportunity,
     classify_upsc_notice_kind,
 )
@@ -54,6 +56,8 @@ from app.models.enums import (
     MonitorRunStatus,
     NotificationVersionType,
     OpportunityStatus,
+    OpportunityType,
+    PayStatus,
     PipelineType,
     SourceCheckStatus,
     SourceType,
@@ -103,6 +107,28 @@ class IngestionService:
         self.source_repo = SourceRepository(db)
         self.opp_repo = OpportunityRepository(db)
         self.doc_repo = DocumentRepository(db)
+        # Per-source O(1) cross-source dedup fingerprint index (avoids O(N*M) full-table scans)
+        self._fp_index_cache: dict[uuid.UUID, dict[str, list[uuid.UUID]]] = {}
+
+    def _get_cross_source_fp_index(self, source_id: uuid.UUID) -> dict[str, list[uuid.UUID]]:
+        cached = self._fp_index_cache.get(source_id)
+        if cached is not None:
+            return cached
+        from sqlalchemy import select
+
+        index: dict[str, list[uuid.UUID]] = {}
+        rows = self.db.execute(
+            select(Opportunity.id, Opportunity.metadata_json).where(
+                Opportunity.pipeline == PipelineType.PRIVATE,
+                Opportunity.source_id != source_id,
+            )
+        ).all()
+        for opp_id, meta in rows:
+            fp = (meta or {}).get("dedup_fingerprint")
+            if fp:
+                index.setdefault(str(fp), []).append(opp_id)
+        self._fp_index_cache[source_id] = index
+        return index
 
     def _persist_artifact(
         self, source: Source, check: SourceCheck, artifact: RawArtifact
@@ -199,6 +225,7 @@ class IngestionService:
         if preserve_canonical:
             metadata["preserve_canonical_url"] = True
 
+        opp_type = item.opportunity_type
         if item.pipeline == PipelineType.PRIVATE:
             cls = classify_opportunity(
                 title=item.title,
@@ -207,6 +234,14 @@ class IngestionService:
                 location_text=item.location_text,
                 work_mode=item.work_mode.value,
             )
+            exp_cls = classify_experience_detailed(
+                title=item.title,
+                description_text=item.description_text,
+                experience_raw=metadata.get("experience_level_raw"),
+                has_disclosed_pay=(item.pay_status == PayStatus.DISCLOSED),
+            )
+            if exp_cls.is_internship and opp_type == OpportunityType.DIRECT_JOB:
+                opp_type = OpportunityType.INTERNSHIP
             if item.department:
                 metadata.setdefault("source_department", item.department)
             primary_department = cls.primary_department
@@ -214,7 +249,16 @@ class IngestionService:
                 {
                     "primary_department": cls.primary_department,
                     "specialization": cls.specialization,
-                    "experience_level": cls.experience_level,
+                    "experience_level": exp_cls.experience_level,
+                    "experience_category": exp_cls.experience_category,
+                    "min_years_required": exp_cls.min_years_required,
+                    "max_years_required": exp_cls.max_years_required,
+                    "is_fresher_friendly": exp_cls.is_fresher_friendly,
+                    "is_internship": exp_cls.is_internship,
+                    "internship_pay_status": exp_cls.internship_pay_status,
+                    "is_graduate_programme": exp_cls.is_graduate_programme,
+                    "graduation_years": exp_cls.graduation_years,
+                    "experience_reason": exp_cls.experience_reason,
                     "qualification": cls.qualification,
                     "required_skills": cls.required_skills,
                     "is_india_relevant": cls.is_india_relevant,
@@ -230,6 +274,20 @@ class IngestionService:
             )
             if dedup_fp:
                 metadata["dedup_fingerprint"] = dedup_fp
+        else:
+            metadata.setdefault("location_category", "INDIA")
+            metadata.setdefault("is_india_relevant", True)
+
+        # Populate safe application link metadata & exact UI button label
+        link_meta = build_application_link_metadata(
+            pipeline=item.pipeline,
+            opportunity_type=opp_type,
+            status=existing.status if existing is not None else OpportunityStatus.ACTIVE,
+            source_url=item.source_url,
+            metadata=metadata,
+            verified_at_iso=now.isoformat(),
+        )
+        metadata.update(link_meta)
 
         incoming_ref = build_source_reference(
             source_id=str(source.id),
@@ -246,25 +304,14 @@ class IngestionService:
         # Never merges distinct openings from the same source, different cities, different
         # seniority levels, OR different explicit employer requisition/ref numbers.
         if existing is None and item.pipeline == PipelineType.PRIVATE and dedup_fp is not None:
-            from sqlalchemy import select
-
-            candidates = list(
-                self.db.scalars(
-                    select(Opportunity).where(
-                        Opportunity.pipeline == PipelineType.PRIVATE,
-                        Opportunity.source_id != source.id,
-                    )
-                ).all()
-            )
-            cross_match = next(
-                (
-                    cand
-                    for cand in candidates
-                    if (cand.metadata_json or {}).get("dedup_fingerprint") == dedup_fp
-                    and not are_distinct_requisitions(cand.metadata_json, metadata)
-                ),
-                None,
-            )
+            fp_index = self._get_cross_source_fp_index(source.id)
+            candidate_ids = fp_index.get(dedup_fp, [])
+            cross_match = None
+            for cand_id in candidate_ids:
+                cand = self.db.get(Opportunity, cand_id)
+                if cand is not None and not are_distinct_requisitions(cand.metadata_json, metadata):
+                    cross_match = cand
+                    break
             if cross_match is not None:
                 cmeta = dict(cross_match.metadata_json or {})
                 cmeta["source_references"] = merge_source_reference(
@@ -298,7 +345,7 @@ class IngestionService:
                 external_id=item.external_id,
                 source_url=item.source_url,
                 pipeline=item.pipeline,
-                opportunity_type=item.opportunity_type,
+                opportunity_type=opp_type,
                 category=item.category,
                 title=item.title[:500],
                 organization=item.organization[:300],
@@ -636,6 +683,22 @@ class IngestionService:
                 # Enrich UPSC & Banking classification metadata transparently without inventing facts.
                 meta = dict(opp.metadata_json or {})
                 changed_meta = False
+                if not meta.get("location_category"):
+                    meta["location_category"] = "INDIA"
+                    meta["is_india_relevant"] = True
+                    changed_meta = True
+                if not meta.get("application_button_label"):
+                    meta.update(
+                        build_application_link_metadata(
+                            pipeline=opp.pipeline,
+                            opportunity_type=opp.opportunity_type,
+                            status=opp.status,
+                            source_url=opp.source_url,
+                            metadata=meta,
+                            verified_at_iso=utc_now().isoformat(),
+                        )
+                    )
+                    changed_meta = True
                 if parser_key == "upsc_active_exams":
                     from app.models.enums import OpportunityType as _OppType
 
@@ -666,6 +729,7 @@ class IngestionService:
             new_count = opps_new
             mod_count = opps_modified
         else:
+            self._fp_index_cache.pop(source.id, None)
             seen_external_ids: set[str] = set()
             for item in result.opportunities:
                 seen_external_ids.add(item.external_id)
